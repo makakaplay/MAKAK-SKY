@@ -36,17 +36,19 @@ jobs:
           node tests/airport.cjs
           node tests/camera.cjs
           node tests/interface.cjs
+          node tests/performance.cjs
+          node tests/integration.cjs
           python -m pip install cairosvg
           python scripts/prepare.py
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' 'build-tools;34.0.0'
           gradle -p android :app:assembleDebug --no-daemon
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/MAKAK_SKY_v1.9.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/MAKAK_SKY_v1.9.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/MAKAK_SKY_v2.0.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/MAKAK_SKY_v2.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: MAKAK-SKY-1.9-APK
-          path: dist/MAKAK_SKY_v1.9.apk
+          name: MAKAK-SKY-2.0-APK
+          path: dist/MAKAK_SKY_v2.0.apk
           if-no-files-found: error
   pages:
     needs: android
@@ -71,6 +73,8 @@ jobs:
           node tests/airport.cjs
           node tests/camera.cjs
           node tests/interface.cjs
+          node tests/performance.cjs
+          node tests/integration.cjs
           python -m pip install cairosvg
           python scripts/prepare.py
           mkdir public
@@ -78,7 +82,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.android.result == 'success'
         with:
-          name: MAKAK-SKY-1.9-APK
+          name: MAKAK-SKY-2.0-APK
           path: public/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
@@ -93,3 +97,16 @@ jobs:
       - uses: actions/deploy-pages@v4
         if: steps.deploy.outcome == 'failure'
         id: deploy_retry
+  browser-qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          npm install --no-save playwright-core
+          CHROME_BIN="$(command -v google-chrome)" node tests/browser.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MAKAK-SKY-2.0-visual-QA
+          path: qa-screens/
+          if-no-files-found: warn
