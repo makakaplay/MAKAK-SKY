@@ -2,6 +2,6 @@ plugins { id 'com.android.application' version '8.5.2' }
 android {
  namespace 'com.makakaplay.sky'
  compileSdk 34
- defaultConfig { applicationId 'com.makakaplay.sky'; minSdk 23; targetSdk 34; versionCode 130; versionName '1.3' }
+ defaultConfig { applicationId 'com.makakaplay.sky'; minSdk 23; targetSdk 34; versionCode 140; versionName '1.4' }
  buildTypes { release { minifyEnabled false } }
 }
