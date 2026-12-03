@@ -80,18 +80,8 @@ let ly=landmark(9850,-2550,11,11,32,rgb('e5e4d9'));box(9850,ly+20,-2550,11.3,7,1
 const world=upload();
 // Original light aircraft mesh: fuselage, wings, cabin, empennage, wheels.
 const cream=rgb('f2eee1'),teal=rgb('147a8f'),dark=rgb('1e3549'),glass=rgb('487a91');
-tube([ringZ(-3.9,.35,.36),ringZ(-3.1,.78,.70),ringZ(-1.3,.88,.86),ringZ(1.0,.76,.76),ringZ(3.9,.25,.32),ringZ(4.5,.08,.12)],cream);
-tube([ringZ(-3.92,.36,.37),ringZ(-3.25,.78,.70)],teal);
-// Cabin upper shell and side glazing.
-tube([ringZ(-1.7,.50,.23,.65),ringZ(-.8,.69,.38,.76),ringZ(.65,.62,.34,.72),ringZ(1.35,.35,.12,.58)],glass);
-for(let s of [-1,1]){prism([[s*.65,-1.15],[s*5.7,-.36],[s*5.7,.55],[s*.65,1.55]],-.02,.16,cream);prism([[s*5.10,-.45],[s*5.75,-.35],[s*5.75,.56],[s*5.10,.66]],-.03,.17,teal);prism([[s*.16,3.04],[s*2.15,3.3],[s*2.25,4.0],[s*.16,4.05]],.15,.28,cream);}
-quad([-.09,.12,2.7],[-.09,1.9,3.6],[-.09,1.9,4.0],[-.09,.12,4.3],teal);quad([.09,.12,4.3],[.09,1.9,4.0],[.09,1.9,3.6],[.09,.12,2.7],teal);const plane=upload();
-// Separate moving systems, in aircraft-local coordinates.
-for(let side of [-1,1]){box(side*.73,-.84,.50,.12,.9,.12,dark);box(side*.77,-1.29,.50,.28,.65,.68,dark);}box(0,-.8,-2.6,.11,.8,.11,dark);box(0,-1.22,-2.6,.25,.58,.58,dark);const gearMesh=upload();
-for(let side of [-1,1])prism([[side*.95,0],[side*3.65,0],[side*3.65,.42],[side*.95,.64]],-.055,.035,teal);const flapMesh=upload();
 function translation(x,y,z){return new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1]);}
 function rotationX(t){let c=Math.cos(t),s=Math.sin(t);return new Float32Array([1,0,0,0,0,c,s,0,0,-s,c,0,0,0,0,1]);}
-tube([ringZ(-4.05,.10,.10),ringZ(-4.1,.13,.13)],dark);box(0,0,-4.08,.12,3.05,.09,rgb('3e4850'));const prop=upload();
 // Cockpit panel (local to aircraft, camera is positioned just above the nose).
 // Windshield framing and sculpted nose; live avionics are a screen-space panel.
 tube([ringZ(-3.9,.35,.36),ringZ(-3.1,.78,.70),ringZ(-1.7,.84,.80)],cream);
@@ -106,18 +96,86 @@ const fleet={
 let selectedAircraft='trainer';try{let v=localStorage.getItem('skyAircraft');if(Object.prototype.hasOwnProperty.call(fleet,v))selectedAircraft=v;}catch(e){}
 const aircraft=()=>fleet[state?.aircraft||selectedAircraft];
 function scaling(x,y=x,z=x){return new Float32Array([x,0,0,0,0,y,0,0,0,0,z,0,0,0,0,1]);}
-function fleetMesh(key){let jet=key==='jet',turbo=key==='turbo',p=fleet[key],len=p.length/p.scale,half=p.span/p.scale/2,accent=rgb(jet?'e4a34a':turbo?'708968':'416cb0'),body=rgb(turbo?'c6cbbd':'e6e9e9'),w=jet?.99:.86;
- tube([ringZ(-len*.5,.09,.12),ringZ(-len*.39,w*.72,w*.8),ringZ(-len*.24,w,w),ringZ(len*.24,w,w),ringZ(len*.46,.25,.32),ringZ(len*.5,.06,.10)],body);
- tube([ringZ(-len*.40,w*.63,.28,.46),ringZ(-len*.29,w*.88,.37,.57)],glass);
- for(let side of [-1,1]){let y=turbo?.63:-.08;prism([[side*.65,-1.4],[side*half,jet?1.05:-.35],[side*half,jet?1.62:.48],[side*.65,1.35]],y,y+.15,body);prism([[side*(half-.55),jet?.92:-.39],[side*half,jet?1.05:-.35],[side*half,jet?1.62:.48],[side*(half-.55),jet?1.72:.6]],y,y+.17,accent);
- prism([[side*.18,len*.30],[side*2.35,len*.36],[side*2.35,len*.44],[side*.18,len*.46]],.32,.46,body);
- for(let k=0;k<(jet?7:turbo?4:2);k++)box(side*w*.97,.16,-len*.18+k*len*.055,.08,.23,.27,glass);
+// Aircraft 1.2: lofted airframes, separate hinged surfaces and animated undercarriage.
+function rotationY(t){let c=Math.cos(t),s=Math.sin(t);return new Float32Array([c,0,-s,0,0,1,0,0,s,0,c,0,0,0,0,1]);}
+function rotationZ(t){let c=Math.cos(t),s=Math.sin(t);return new Float32Array([c,s,0,0,-s,c,0,0,0,0,1,0,0,0,0,1]);}
+function around(p,r){return matrix(translation(...p),matrix(r,translation(-p[0],-p[1],-p[2])));}
+function loft(rings,center,col,n=24){tube(rings.map(([z,x,y,h=0])=>ringZ(z,x,y,h,n).map(v=>add(v,center))),col);}
+function ellipseWheel(x,y,z,r,w,col){let rings=[-w/2,-w*.36,w*.36,w/2].map((dx,i)=>Array.from({length:20},(_,k)=>{let t=k*Math.PI/10,rr=r*(i===0||i===3?.79:1);return [x+dx,y+rr*Math.cos(t),z+rr*Math.sin(t)];}));tube(rings,col);for(let dx of [-w/2-.002,w/2+.002]){let ring=Array.from({length:20},(_,k)=>[x+dx,y+r*.48*Math.cos(k*Math.PI/10),z+r*.48*Math.sin(k*Math.PI/10)]);for(let k=0;k<20;k++){let p=[x+dx,y,z];if(dx<0)tri(p,ring[k],ring[(k+1)%20],rgb('a1aeb7'));else tri(p,ring[(k+1)%20],ring[k],rgb('a1aeb7'));}}}
+function wingStrip(s,xa,xb,shape,front,back,col){
+ let stations=[xa,xb].map(x=>{let [y,le,te,t]=shape(x),ch=te-le,z=f=>le+ch*f,th=f=>Math.max(.018,t*Math.sin(Math.PI*f));return [ [s*x,y+th(front),z(front)],[s*x,y+th(back),z(back)],[s*x,y-th(back)*.45,z(back)],[s*x,y-th(front)*.45,z(front)] ];});
+ let [a,b]=stations;for(let i=0;i<4;i++){let k=(i+1)%4;if(s>0)quad(a[i],b[i],b[k],a[k],col);else quad(a[k],b[k],b[i],a[i],col);}if(s>0)quad(b[3],b[2],b[1],b[0],col);else quad(b[0],b[1],b[2],b[3],col);
+}
+function surfacePiece(s,xa,xb,shape,hinge,col){wingStrip(s,xa,xb,shape,hinge+.008,1,col);let [y,le,te]=shape(xa),[yb,leb,teb]=shape(xb),z=le+(te-le)*hinge,zb=leb+(teb-leb)*hinge;return {mesh:upload(),pivot:[s*xa,y,z],slope:Math.atan((zb-z)/(s*(xb-xa)))};}
+function hingeMatrix(p,t){return around(p.pivot,matrix(rotationY(-p.slope),matrix(rotationX(t),rotationY(p.slope))));}
+function makeAircraft(key){
+ const cfg=fleet[key],trainer=key==='trainer',jet=key==='jet',turbo=key==='turbo',len=cfg.length/cfg.scale,half=cfg.span/cfg.scale/2,w=trainer?.86:jet?.99:turbo?.96:.86;
+ const body=rgb(trainer?'f4f2e9':jet?'e9eef3':turbo?'d7ded6':'e4e9ef'),accent=rgb(trainer?'16869e':jet?'da8b31':turbo?'526f58':'365fa9'),shade=rgb('b1bdc5'),tire=rgb('242b32'),metal=rgb('98a9b5'),black=rgb('14232f'),window=rgb('3d637d');
+ const nose=-len*.5,tail=len*.5,cy=trainer?.02:0;
+ loft([[nose,.06,.10],[nose+len*.035,w*.38,w*.42],[nose+len*.10,w*.77,w*.79],[nose+len*.20,w,w*.96],[len*.12,w,w*.98],[len*.25,w*.86,w*.85],[len*.40,w*.43,w*.46],[tail,.055,.09]],[0,cy,0],body,32);
+ // Contrasting longitudinal stripe sits on the skin, not on a large box.
+ for(let s of [-1,1]){let z0=nose+len*.19,z1=len*.19;quad([s*w*.989,.04,z0],[s*w*.989,.04,z1],[s*w*.984,-.14,z1],[s*w*.984,-.14,z0],accent);
+ let count=jet?9:turbo?5:trainer?2:3;for(let k=0;k<count;k++){let z=nose+len*.24+k*(len*.33/Math.max(1,count-1));let wid=trainer?.48:jet?.17:.28;box(s*w*.945,.33,z,.095,.25,wid,window);box(s*w*.955,.43,z,.11,.025,wid,metal);}
+ // Cabin door outline and handle.
+ let dz=jet?len*.135:len*.035;for(let sign of [-1,1])box(s*w*.985,.02,dz+sign*.29,.025,.66,.025,shade);for(let h of [-.31,.35])box(s*w*.96,h,dz,.026,.025,.58,shade);box(s*w*1.004,.04,dz-.19,.035,.035,.12,black);
  }
- quad([-.10,.35,len*.24],[-.10,2.1,len*.36],[-.10,2.1,len*.43],[-.10,.35,len*.47],accent);quad([.10,.35,len*.47],[.10,2.1,len*.43],[.10,2.1,len*.36],[.10,.35,len*.24],accent);
- let propellers=[];for(let side of [-1,1]){let x=side*(jet?2.45:2.1),y=jet?-.56:turbo?.48:-.10,z=jet?-.35:-1.35;let rad=jet?.57:.42;let rings=[ringZ(z-1.05,rad,rad),ringZ(z-.73,rad,rad),ringZ(z+.75,rad*.72,rad*.72)].map(r=>r.map(v=>add(v,[x,y,0])));tube(rings,accent);if(jet){let front=ringZ(z-1.07,rad*.86,rad*.86).map(v=>add(v,[x,y,0]));for(let i=0;i<front.length;i++)tri([x,y,z-1.06],front[(i+1)%front.length],front[i],dark);}else propellers.push([x,y,z-1.14]);}
- let mesh=upload();let pivot=[0,turbo?.61:-.10,jet?1.12:.66];for(let side of [-1,1]){let trailing=x=>1.35+((jet?1.62:.48)-1.35)*(x-.65)/(half-.65)-pivot[2];let a=1.05,b=half*.68;prism([[side*a,trailing(a)-.36],[side*b,trailing(b)-.36],[side*b,trailing(b)],[side*a,trailing(a)]],0,.09,accent);}let flaps=upload();return {mesh,flaps,propellers,pivot};}
-const fleetModels={trainer:{mesh:plane,flaps:flapMesh,propellers:[[0,0,-4.08]]},twin:fleetMesh('twin'),turbo:fleetMesh('turbo'),jet:fleetMesh('jet')};
-box(0,0,0,.12,3.05,.09,rgb('3e4850'));box(0,0,0,3.05,.12,.09,rgb('3e4850'));const fleetProp=upload();
+ loft([[nose+len*.105,w*.58,.17,.48],[nose+len*.17,w*.78,.25,.58],[nose+len*.25,w*.84,.27,.54]],[0,0,0],window,24);
+ box(0,.824,nose+len*.19,.036,.035,len*.12,metal);
+ // Tapered wing profiles with distinct flaps and ailerons.
+ const root=w*.72,hinge=.73,wy=turbo?.67:trainer?.02:-.10;
+ const shape=x=>{let t=clamp((x-root)/(half-root),0,1);return [wy+t*(jet?.36:turbo?.14:.23),mix(-1.35,jet?1.12:-.36,t),mix(1.48,jet?2.02:.68,t),mix(.17,.043,t)];};
+ const flaps=[],ailerons=[],elevators=[],gears=[],rotors=[];
+ for(let s of [-1,1]){
+ let mid=mix(root,half,.64),tip=mix(root,half,.96);
+ for(let [aa,bb] of [[root,mix(root,half,.30)],[mix(root,half,.30),mid],[mid,tip],[tip,half]]){wingStrip(s,aa,bb,shape,0,.32,body);wingStrip(s,aa,bb,shape,.32,hinge,body);if(aa>=tip)wingStrip(s,aa,bb,shape,hinge,1,accent);}
+ // Engine support, wingtip cap and winglet on Horizon.
+ let [ty,tl,tt]=shape(half);box(s*(half-.04),ty,(tl+tt)/2,.12,.11,(tt-tl)*.9,accent);
+ if(jet){let x=s*(half-.055);quad([x,ty,tl+.08],[x,ty+.75,tl+.27],[x,ty+.60,tt-.09],[x,ty,tt-.12],accent);quad([x,ty,tt-.12],[x,ty+.60,tt-.09],[x,ty+.75,tl+.27],[x,ty,tl+.08],accent);}
+ }
+ // Horizontal tail profiles and fixed fin.
+ const tailRoot=.16,tailHalf=trainer?2.15:jet?2.65:2.4,tailShape=x=>{let t=clamp((x-tailRoot)/(tailHalf-tailRoot),0,1);return [.33+t*.08,len*.31+t*len*.055,len*.47+t*len*.016,.08*(1-t)+.025];};
+ for(let s of [-1,1]){wingStrip(s,tailRoot,tailHalf,tailShape,0,.69,body);}
+ let finZ=len*.25,finTop=len*.38,finEnd=len*.47,finH=trainer?1.80:jet?2.55:2.10;
+ let f0=[[-.09,.24,finZ],[-.045,finH,finTop],[-.045,finH,finTop+.42],[-.075,.24,finEnd-.31]],f1=f0.map(v=>[-v[0],v[1],v[2]]);quad(...f0,accent);quad(...f1.slice().reverse(),accent);for(let i=0;i<4;i++){let j=(i+1)%4;quad(f0[i],f1[i],f1[j],f0[j],accent);}
+ const engines=trainer?[[0,0,nose-.10]]:[-1,1].map(s=>[s*(jet?2.55:turbo?2.22:2.03),jet?-.56:turbo?.48:-.10,jet?-.46:-1.35]);
+ for(const [x,y,z] of engines){
+ if(trainer){loft([[z-.04,.08,.08],[z+.18,.22,.20],[z+.35,.32,.30]],[x,y,0],accent,24);}
+ else {let r=jet?.61:turbo?.49:.43;box(x,y+.28,z+.50,.23,.55,1.04,shade);loft([[z-1.10,r*.91,r*.91],[z-.87,r,r],[z+.36,r*.93,r*.93],[z+.80,r*.55,r*.55]],[x,y,0],body,28);loft([[z-1.11,r*.93,r*.93],[z-1.19,r*.84,r*.84],[z-1.11,r*.71,r*.71],[z-.92,r*.70,r*.70]],[x,y,0],metal,28);
+ let rr=r*.71,zz=z-1.095;for(let k=0;k<24;k++){let t=k*Math.PI/12,u=(k+1)*Math.PI/12;tri([x,y,zz+.14],[x+rr*Math.cos(u),y+rr*Math.sin(u),zz],[x+rr*Math.cos(t),y+rr*Math.sin(t),zz],black);}
+ loft([[z+.79,r*.55,r*.55],[z+.82,r*.40,r*.40],[z+.60,r*.37,r*.37]],[x,y,0],black,24);}
+ }
+ let mesh=upload();
+ for(let s of [-1,1]){
+ let mid=mix(root,half,.64),tip=mix(root,half,.96);
+ flaps.push(surfacePiece(s,root+.08,mid-.035,shape,hinge,body));
+ ailerons.push(surfacePiece(s,mid+.035,tip-.018,shape,hinge,accent));
+ elevators.push(surfacePiece(s,tailRoot+.07,tailHalf-.055,tailShape,.69,body));
+ }
+ // Rudder is independent of the fixed fin.
+ let rz=finEnd-.31,rt=finTop+.42;quad([-.055,.24,rz],[-.04,finH,rt],[-.04,finH,rt+.19],[-.055,.24,finEnd],accent);quad([.055,.24,finEnd],[.04,finH,rt+.19],[.04,finH,rt],[.055,.24,rz],accent);let rudderPart={mesh:upload(),pivot:[0,.24,rz],slope:Math.atan2(rt-rz,finH-.24)};
+ // Individual gear positions, circular tyres, metal hubs and rotating wheels.
+ const positions=[[0,-.58,nose+len*.22,true],[-(trainer?.80:jet?1.18:1.04),-.49,len*.075,false],[(trainer?.80:jet?1.18:1.04),-.49,len*.075,false]];
+ for(const [x,y,z,noseGear] of positions){let r=noseGear?.25:.31,wy=-1.63+r,ww=noseGear?.16:.22;
+ box(x,(y+wy)/2,z,.085,y-wy,.085,metal);box(x,(y+wy)/2-.10,z,.12,.31,.12,shade);box(x,wy+.05,z,.23,.14,.12,metal);
+ let strut=upload();let offsets=jet&&!noseGear?[-.15,.15]:[0];for(let dx of offsets)ellipseWheel(x+dx,wy,z,r,ww,tire);let wheel=upload();gears.push({strut,wheel,pivot:[x,y,z],center:[x,wy,z],nose:noseGear,radius:r});}
+ // Propeller and fan blades are separate meshes, generated per engine.
+ for(const [x,y,z] of engines){let j=jet,zz=j?z-1.09:trainer?z-.07:z-1.24,rr=j?.405:turbo?1.54:trainer?1.46:1.22,n=j?15:turbo?5:trainer?2:3;
+ for(let k=0;k<n;k++){let t=k*Math.PI*2/n,c=Math.cos(t),q=Math.sin(t),v=(a,b)=>[a*c-b*q,a*q+b*c,0];let blade=[v(rr*.13,-rr*.055),v(rr*.94,-rr*.04),v(rr,rr*.025),v(rr*.27,rr*.095)];quad(...blade,j?metal:black);quad(...blade.slice().reverse(),j?metal:black);if(!j){let tip=[v(rr*.89,-rr*.042),v(rr*.94,-rr*.04),v(rr,rr*.025),v(rr*.89,rr*.04)];quad(...tip,accent);quad(...tip.slice().reverse(),accent);}}
+ loft([[-.06,rr*.10,rr*.10],[.01,rr*.16,rr*.16],[.09,rr*.12,rr*.12]],[0,0,0],metal,20);rotors.push({mesh:upload(),pivot:[x,y,zz]});}
+ // Position lights remain readable at night. White strobe is separate.
+ let [ly,ll,lt]=shape(half);box(-half,ly+.06,(ll+lt)*.5,.16,.13,.22,rgb('ff333c'));box(half,ly+.06,(ll+lt)*.5,.16,.13,.22,rgb('39f698'));box(0,.35,tail-.03,.12,.12,.15,rgb('ffffff'));const lights=upload();
+ box(0,finH+.025,finTop+.22,.15,.09,.19,rgb('ffefe4'));const beacon=upload();
+ return {mesh,flaps,ailerons,elevators,rudderPart,gears,rotors,lights,beacon};
+}
+const fleetModels=Object.fromEntries(Object.keys(fleet).map(k=>[k,makeAircraft(k)]));
+function drawAircraftDetails(f,m,s){
+ const c=s.visualControls||[0,0,0],pitch=c[0],bank=c[1],yaw=c[2];
+ draw(f.mesh,m);for(const q of f.flaps)draw(q.mesh,matrix(m,hingeMatrix(q,s.flaps*rad)));for(let i=0;i<f.ailerons.length;i++){let q=f.ailerons[i];draw(q.mesh,matrix(m,hingeMatrix(q,(i?1:-1)*bank*22*rad)));}for(const q of f.elevators)draw(q.mesh,matrix(m,hingeMatrix(q,-pitch*19*rad)));
+ let q=f.rudderPart,axis=rotationX(q.slope);draw(q.mesh,matrix(m,around(q.pivot,matrix(axis,matrix(rotationY(yaw*24*rad),rotationX(-q.slope))))));
+ if(s.gear>.015){for(const gear of f.gears){let fold=around(gear.pivot,rotationX((1-s.gear)*88*rad)),gm=matrix(m,fold);draw(gear.strut,gm);let steer=gear.nose&&s.ground?around(gear.center,rotationY(yaw*30*rad)):identity;draw(gear.wheel,matrix(gm,matrix(steer,around(gear.center,rotationX(s.wheelAngle||0)))));}}
+ for(const rotor of f.rotors)draw(rotor.mesh,matrix(m,matrix(translation(...rotor.pivot),rotationZ(propAngle))));
+ gl.uniform1f(loc.uEmit,.9);draw(f.lights,m);if(Math.sin(flightClock*5)>.74)draw(f.beacon,m);gl.uniform1f(loc.uEmit,0);
+}
 function showAircraft(){let a=fleet[selectedAircraft];$('aircraftSelect').value=selectedAircraft;$('aircraftInfo').textContent=`${a.type} · бак ${a.capacity} л · взлёт ${Math.round(a.rotate*3.6)} км/ч · размах ${a.span} м`;$('aircraftLabel').textContent=aircraft().name;}
 function selectAircraft(key){if(!Object.prototype.hasOwnProperty.call(fleet,key))return;selectedAircraft=key;try{localStorage.setItem('skyAircraft',key);}catch(e){}showAircraft();}
 // Simple distant clouds as faceted ellipsoids.
@@ -267,7 +325,7 @@ function openChallenge(){if(!paused||mission)return;challengeOpen=true;$('challe
 function closeChallenge(){challengeOpen=false;$('challengePanel').classList.add('hidden');}
 
 let bestLanding=0;try{bestLanding=Number(localStorage.getItem('skyBestLanding'))||0;}catch(e){}
-function reset(mode=spawnMode,air=spawnAirport){lesson=null;lessonMessage="";if(challenge)finishChallenge(false,"начат новый полёт");restoreChallengeWeather();challengeResult=false;if(mission)settleMission(false,"начат новый полёт");spawnMode=mode;spawnAirport=air;const cfg=fleet[selectedAircraft];$('airportSelect').value=air.id;const sp=mode==='apron'?{x:121,z:445,heading:Math.PI*1.5,speed:0,throttle:0,ground:true}:mode==='approach'?{x:0,z:1650,heading:0,speed:cfg.approach,throttle:.28,ground:false}:mode==='air'?{x:0,z:0,heading:0,speed:cfg.cruise,throttle:.48,ground:false}:{x:0,z:625,heading:0,speed:0,throttle:0,ground:true};[sp.x,sp.z]=global(air,sp.x,sp.z);sp.heading=(sp.heading+air.angle+Math.PI*2)%(Math.PI*2);state={aircraft:selectedAircraft};state={...sp,aircraft:selectedAircraft,y:sp.ground?floorAt(sp.x,sp.z):mode==='air'?650:65,pitch:sp.ground||mode==='air'?0:-3*rad,roll:0,climb:sp.ground||mode==='air'?0:-2,airTime:sp.ground?0:10,parking:mode==='apron',flapTarget:mode==='approach'?1:0,flaps:mode==='approach'?15:0,gearTarget:true,gear:1,engine:true,fuel:cfg.capacity,rpm:cfg.idle+sp.throttle*(cfg.rpm-cfg.idle),landing:null,enginePower:sp.throttle,pitchRate:0,rollRate:0,yawRate:0,lastSurface:surface(sp.x,sp.z)};crashed=false;camEye=null;propAngle=0;keys.clear();releaseStick();rudder=0;brakeHeld=false;showAircraft();resetNavigation();updateHUD();}
+function reset(mode=spawnMode,air=spawnAirport){lesson=null;lessonMessage="";if(challenge)finishChallenge(false,"начат новый полёт");restoreChallengeWeather();challengeResult=false;if(mission)settleMission(false,"начат новый полёт");spawnMode=mode;spawnAirport=air;const cfg=fleet[selectedAircraft];$('airportSelect').value=air.id;const sp=mode==='apron'?{x:121,z:445,heading:Math.PI*1.5,speed:0,throttle:0,ground:true}:mode==='approach'?{x:0,z:1650,heading:0,speed:cfg.approach,throttle:.28,ground:false}:mode==='air'?{x:0,z:0,heading:0,speed:cfg.cruise,throttle:.48,ground:false}:{x:0,z:625,heading:0,speed:0,throttle:0,ground:true};[sp.x,sp.z]=global(air,sp.x,sp.z);sp.heading=(sp.heading+air.angle+Math.PI*2)%(Math.PI*2);state={aircraft:selectedAircraft};state={...sp,aircraft:selectedAircraft,y:sp.ground?floorAt(sp.x,sp.z):mode==='air'?650:65,pitch:sp.ground||mode==='air'?0:-3*rad,roll:0,climb:sp.ground||mode==='air'?0:-2,airTime:sp.ground?0:10,parking:mode==='apron',flapTarget:mode==='approach'?1:0,flaps:mode==='approach'?15:0,gearTarget:true,gear:1,engine:true,fuel:cfg.capacity,rpm:cfg.idle+sp.throttle*(cfg.rpm-cfg.idle),landing:null,enginePower:sp.throttle,pitchRate:0,rollRate:0,yawRate:0,visualControls:[0,0,0],wheelAngle:0,lastSurface:surface(sp.x,sp.z)};crashed=false;camEye=null;propAngle=0;keys.clear();releaseStick();rudder=0;brakeHeld=false;showAircraft();resetNavigation();updateHUD();}
 const flapAngles=[0,15,30];
 function cycleFlaps(){if(paused||crashed)return;state.flapTarget=(state.flapTarget+1)%flapAngles.length;updateHUD();}
 function toggleGear(){if(paused||crashed)return;if(state.ground)return;state.gearTarget=!state.gearTarget;updateHUD();}
@@ -278,7 +336,7 @@ function scoreLanding(s,where){let sink=Math.abs(s.climb),air=closestAirport(s.x
 function axes(){let h=state.heading,p=state.pitch,r=state.roll;let f=[Math.sin(h)*Math.cos(p),Math.sin(p),-Math.cos(h)*Math.cos(p)],right=[Math.cos(h),0,Math.sin(h)],up=cross(right,f);return {f,right:add(mul(right,Math.cos(r)),mul(up,-Math.sin(r))),up:add(mul(right,Math.sin(r)),mul(up,Math.cos(r)))};}
 function model(a,pos){return new Float32Array([...a.right,0,...a.up,0,...mul(a.f,-1),0,...pos,1]);}
 function step(dt){const s=state,cfg=aircraft();if(keys.has('KeyW'))s.throttle=clamp(s.throttle+dt*.45,0,1);if(keys.has('KeyS'))s.throttle=clamp(s.throttle-dt*.45,0,1);let pitch=clamp(stickY+(keys.has('ArrowUp')?1:0)-(keys.has('ArrowDown')?1:0),-1,1),bank=clamp(stickX+(keys.has('ArrowRight')?1:0)-(keys.has('ArrowLeft')?1:0),-1,1),yaw=clamp(rudder+(keys.has('KeyE')?1:0)-(keys.has('KeyQ')?1:0),-1,1);
-pitch=clamp(pitch*prefs.sensitivity,-1,1);bank=clamp(bank*prefs.sensitivity,-1,1);yaw=clamp(yaw*prefs.sensitivity,-1,1);[pitch,bank,yaw]=apInputs(dt,pitch,bank,yaw);updateWeather(dt);updateSystems(dt);const where=surface(s.x,s.z), paved=where!=='grass', braking=brakeActive();flightEngine(s,cfg,dt);let aero=flightAero(s,cfg),drag=aero.drag+(s.ground?(paved?.55:2.5):0);if(s.ground&&braking)drag+=(s.parking?9:5.8)*cfg.brake*(1-.32*weather.rain-.40*weather.snow);
+pitch=clamp(pitch*prefs.sensitivity,-1,1);bank=clamp(bank*prefs.sensitivity,-1,1);yaw=clamp(yaw*prefs.sensitivity,-1,1);[pitch,bank,yaw]=apInputs(dt,pitch,bank,yaw);s.visualControls=(s.visualControls||[0,0,0]).map((v,i)=>mix(v,[pitch,bank,yaw][i],1-Math.exp(-dt*9)));if(s.ground)s.wheelAngle=((s.wheelAngle||0)+dt*s.speed/(.30*cfg.scale))%(Math.PI*2);updateWeather(dt);updateSystems(dt);const where=surface(s.x,s.z), paved=where!=='grass', braking=brakeActive();flightEngine(s,cfg,dt);let aero=flightAero(s,cfg),drag=aero.drag+(s.ground?(paved?.55:2.5):0);if(s.ground&&braking)drag+=(s.parking?9:5.8)*cfg.brake*(1-.32*weather.rain-.40*weather.snow);
 s.speed=clamp(s.speed+(s.enginePower*cfg.thrust-drag-9.81*Math.sin(s.ground?0:aero.gamma))*dt,0,cfg.max);
 if(s.ground){s.pitch=mix(s.pitch,clamp(pitch,0,1)*clamp((s.speed-cfg.rotate*.607)/(cfg.rotate*.429),0,1)*11*rad,1-Math.exp(-dt*3));s.roll=mix(s.roll,0,1-Math.exp(-dt*5));let steering=clamp(s.speed/2,0,1)*mix(.65,.13,clamp(s.speed/38,0,1));s.heading+=(yaw+bank*.65)*dt*steering*cfg.steer;if(!braking&&s.speed>=aircraft().rotate-s.flaps*.12&&s.pitch>5*rad&&flightAero(s,cfg).lift>1.02){s.ground=false;s.climb=.55;s.pitchRate=s.rollRate=s.yawRate=0;s.airTime=0;s.landing=null;}}
 else{s.airTime+=dt;flightAttitude(s,cfg,dt,pitch,bank,yaw,weather.gust,flightClock);}
@@ -294,7 +352,7 @@ function resize(){let d=Math.min(devicePixelRatio||1,{low:.85,medium:1.2,high:1.
 function render(dt){resize();let a=axes(),p=[state.x,state.y,state.z],cfg=aircraft(),eye,target,up;
 if(camMode===0){let flatF=[Math.sin(state.heading),0,-Math.cos(state.heading)];let desired=add(add(p,mul(flatF,-25*cfg.scale)),[0,9*cfg.scale,0]);camEye=camEye?camEye.map((v,i)=>mix(v,desired[i],1-Math.exp(-dt*7))):desired;camEye[1]=Math.max(camEye[1],Math.max(-3,terrainY(camEye[0],camEye[2]))+2.6);eye=camEye;target=add(p,mul(flatF,12));up=[0,1,0];}
 else{eye=add(add(p,mul(a.up,1.32*cfg.scale)),mul(a.f,1.05*cfg.scale));target=add(eye,mul(a.f,120));up=a.up;}
-let light=daylight();gl.clearColor(...light.horizon,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniformMatrix4fv(loc.uVP,false,matrix(perspective(63*rad,canvas.width/canvas.height,.25,26000),view(eye,target,up)));gl.uniform3fv(loc.uEye,eye);gl.uniform3fv(loc.uFog,light.horizon);gl.uniform3fv(loc.uSun,light.sun);gl.uniform3fv(loc.uLight,light.light);gl.uniform1f(loc.uFogDist,weather.vis);gl.uniform1f(loc.uDay,light.day);gl.uniform1f(loc.uEmit,0);draw(world);if(prefs.traffic)drawTraffic();if(weather.cloud>.1)draw(clouds,translation(Math.sin(flightClock/200)*180,0,Math.cos(flightClock/200)*180));if(weather.cloud>.55)draw(clouds,translation(1300,260,-850));if(light.night||weather.vis<6000){gl.uniform1f(loc.uEmit,1);draw(nightLights);gl.uniform1f(loc.uEmit,0);}drawWeatherFX(dt);let m=matrix(model(a,p),scaling(cfg.scale));if(camMode===0){let f=fleetModels[state.aircraft];draw(f.mesh,m);if(state.gear>.02)draw(gearMesh,matrix(m,translation(0,(1-state.gear)*1.5,0)));draw(f.flaps,matrix(m,matrix(translation(...(f.pivot||[0,.045,.88])),rotationX(state.flaps*rad))));let c=Math.cos(propAngle),sn=Math.sin(propAngle),rot=new Float32Array([c,sn,0,0,-sn,c,0,0,0,0,1,0,0,0,0,1]);if(state.aircraft==='trainer')draw(prop,matrix(m,rot));else for(let pos of f.propellers)draw(fleetProp,matrix(m,matrix(translation(...pos),rot)));}else{draw(panel,m);}}
+let light=daylight();gl.clearColor(...light.horizon,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniformMatrix4fv(loc.uVP,false,matrix(perspective(63*rad,canvas.width/canvas.height,.25,26000),view(eye,target,up)));gl.uniform3fv(loc.uEye,eye);gl.uniform3fv(loc.uFog,light.horizon);gl.uniform3fv(loc.uSun,light.sun);gl.uniform3fv(loc.uLight,light.light);gl.uniform1f(loc.uFogDist,weather.vis);gl.uniform1f(loc.uDay,light.day);gl.uniform1f(loc.uEmit,0);draw(world);if(prefs.traffic)drawTraffic();if(weather.cloud>.1)draw(clouds,translation(Math.sin(flightClock/200)*180,0,Math.cos(flightClock/200)*180));if(weather.cloud>.55)draw(clouds,translation(1300,260,-850));if(light.night||weather.vis<6000){gl.uniform1f(loc.uEmit,1);draw(nightLights);gl.uniform1f(loc.uEmit,0);}drawWeatherFX(dt);let m=matrix(model(a,p),scaling(cfg.scale));if(camMode===0){drawAircraftDetails(fleetModels[state.aircraft],m,state);}else{draw(panel,m);}}
 function updateAvionics(){let s=state,hdg=(s.heading/rad+360)%360,alt=Math.max(0,s.y-1.63*aircraft().scale),stall=!s.ground&&flightAero(s,aircraft()).stalled;
 $('attWorld').setAttribute('transform',`translate(80 52) rotate(${-s.roll/rad}) translate(0 ${s.pitch/rad*1.65})`);
 $('pfdSpeed').textContent=Math.round(s.speed*3.6);$('pfdAlt').textContent=Math.round(alt);$('pfdVsi').textContent=(s.climb>0?'+':'')+s.climb.toFixed(1);$('pfdHdg').textContent=String(Math.round(hdg)%360).padStart(3,'0')+'°';$('pfdPitch').textContent=Math.round(s.pitch/rad)+'°';$('pfdRoll').textContent=Math.round(s.roll/rad)+'°';
