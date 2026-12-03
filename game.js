@@ -3,11 +3,38 @@
 const $=id=>document.getElementById(id), canvas=$('scene');
 const gl=canvas.getContext('webgl',{antialias:true,alpha:false,powerPreference:'high-performance'});
 if(!gl){$('dialogTitle').textContent='WebGL недоступен';$('dialogText').textContent='Открой игру в браузере с аппаратным ускорением.';$('start').disabled=true;$('homeMenu').classList.add('hidden');return;}
-const vs=`attribute vec3 aPos,aNormal,aColor;uniform mat4 uVP,uModel;varying vec3 vColor;varying vec3 vWorld;varying vec3 vNormal;void main(){vec4 p=uModel*vec4(aPos,1.);vWorld=p.xyz;vNormal=mat3(uModel)*aNormal;vColor=aColor;gl_Position=uVP*p;}`;
-const fs=`precision mediump float;varying vec3 vColor,vWorld,vNormal;uniform vec3 uEye,uFog,uSun,uLight;uniform float uFogDist,uDay,uEmit;void main(){float lit=.35+.65*max(0.,dot(normalize(vNormal),uSun));vec3 col=vColor*(.12+uDay*lit)*uLight;col=mix(col,vColor,uEmit);float fog=smoothstep(uFogDist*.12,uFogDist,length(vWorld-uEye));gl_FragColor=vec4(mix(col,uFog,fog),1.);}`;
+// Separate procedural materials for land and water, entirely offline.
+const precision=gl.getShaderPrecisionFormat&&gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER,gl.HIGH_FLOAT)?.precision>0?'highp':'mediump';
+const vs=`attribute vec3 aPos,aNormal,aColor;uniform mat4 uVP,uModel;varying mediump vec3 vColor;varying ${precision} vec3 vWorld;varying mediump vec3 vNormal;void main(){vec4 p=uModel*vec4(aPos,1.);vWorld=p.xyz*.001;vNormal=mat3(uModel)*aNormal;vColor=aColor;gl_Position=uVP*p;}`;
+const fs=`precision ${precision} float;varying mediump vec3 vColor,vNormal;varying ${precision} vec3 vWorld;uniform vec3 uEye,uFog,uSun,uLight;uniform float uFogDist,uDay,uEmit,uSurface,uTime,uDetail;
+void main(){
+ vec3 n=normalize(vNormal);float dist=length(vWorld-uEye),detail=1.-smoothstep(.2,3.8,dist);
+ vec3 base=vColor;
+ if(uSurface>.5&&uSurface<1.5){
+   vec2 p=vWorld.xz;
+   float broad=sin(p.x*33.+sin(p.y*19.))*cos(p.y*27.+cos(p.x*17.));
+   float grain=sin(p.x*630.+sin(p.y*220.))*cos(p.y*540.+sin(p.x*270.));
+   base*=1.+broad*.10+grain*.045*detail*uDetail;
+ }
+ if(uSurface>1.5){
+   vec2 p=vWorld.xz;float t=uTime;
+   float a=sin(dot(p,vec2(48.,27.))+t*.72),b=sin(dot(p,vec2(-31.,69.))-t*.52);
+   float rip=sin(dot(p,vec2(240.,-137.))+t*1.1)*cos(dot(p,vec2(91.,178.))-t*.9);
+   n=normalize(vec3(a*.075+detail*rip*.03*uDetail,1.,b*.07));
+   vec3 eyeDir=normalize(uEye-vWorld);
+   float fres=pow(1.-clamp(dot(n,eyeDir),0.,1.),3.);
+   float glint=pow(max(0.,dot(n,normalize(uSun+eyeDir))),44.)*uDay;
+   base=mix(base, uFog*.75+vec3(.035,.065,.09),fres*.48);
+   base+=vec3(.065,.10,.12)*(a+b)*.23+vec3(.90,.77,.53)*glint*.65;
+   float shallow=smoothstep(.35,.68,vColor.g);
+   base+=vec3(.13,.15,.13)*shallow*max(0.,a+b-1.10)*detail;
+ }
+ float lit=.39+.61*max(0.,dot(n,uSun));vec3 col=base*(.13+uDay*lit)*uLight;
+ col=mix(col,base,uEmit);float fog=smoothstep(uFogDist*.12,uFogDist,dist);gl_FragColor=vec4(clamp(mix(col,uFog,fog),0.,1.),1.);
+}`;
 function shader(t,s){let x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));return x;}
 const prog=gl.createProgram();gl.attachShader(prog,shader(gl.VERTEX_SHADER,vs));gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);gl.enable(gl.DEPTH_TEST);
-const loc={};for(const n of ['aPos','aNormal','aColor'])loc[n]=gl.getAttribLocation(prog,n);for(const n of ['uVP','uModel','uEye','uFog','uSun','uLight','uFogDist','uDay','uEmit'])loc[n]=gl.getUniformLocation(prog,n);
+const loc={};for(const n of ['aPos','aNormal','aColor'])loc[n]=gl.getAttribLocation(prog,n);for(const n of ['uVP','uModel','uEye','uFog','uSun','uLight','uFogDist','uDay','uEmit','uSurface','uTime','uDetail'])loc[n]=gl.getUniformLocation(prog,n);
 const add=(a,b)=>a.map((v,i)=>v+b[i]),sub=(a,b)=>a.map((v,i)=>v-b[i]),mul=(a,k)=>a.map(v=>v*k),dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],unit=a=>mul(a,1/(Math.hypot(...a)||1)),clamp=(v,l,h)=>Math.max(l,Math.min(h,v)),mix=(a,b,t)=>a+(b-a)*t,rad=Math.PI/180;
 const identity=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
 function matrix(a,b){let o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=a[k*4+r]*b[c*4+k];return o;}
@@ -32,13 +59,24 @@ const airports=[
 const islands=[{x:0,z:0,rx:2100,rz:2400,airport:airports[0],name:'Зелёный',mount:320},{x:6500,z:-2300,rx:1980,rz:2200,airport:airports[1],name:'Солнечный',mount:270},{x:-3100,z:-6900,rx:1750,rz:1950,airport:airports[2],name:'Северный',mount:510},{x:9400,z:-2300,rx:880,rz:1040,airport:null,name:'Маяк',mount:95}];
 function local(a,x,z){let dx=x-a.x,dz=z-a.z,c=Math.cos(a.angle),q=Math.sin(a.angle);return [(dx*c+dz*q)/a.scale,(-dx*q+dz*c)/a.scale];}
 function global(a,x,z){let c=Math.cos(a.angle),q=Math.sin(a.angle);return [a.x+a.scale*(x*c-z*q),a.z+a.scale*(x*q+z*c)];}
-function landRadius(a){return 1+.08*Math.sin(a*3)+.05*Math.cos(a*7);}
+function landRadius(a){return 1+.08*Math.sin(a*3)+.05*Math.cos(a*7)+.018*Math.sin(a*13)+.009*Math.cos(a*21);}
 function islandEdge(i,x,z){let u=(x-i.x)/i.rx,v=(z-i.z)/i.rz;return Math.hypot(u,v)/landRadius(Math.atan2(v,u));}
 function edge(x,z){return Math.min(...islands.map(i=>islandEdge(i,x,z)));}
-function height(x,z){let h=-8;for(const i of islands){let e=islandEdge(i,x,z);if(e>1)continue;let u=(x-i.x)/i.rx,v=(z-i.z)/i.rz,coast=clamp((1-e)*10,0,1);let m=i.mount*(Math.exp(-((u-.56)**2/.095+(v+.35)**2/.14))+.76*Math.exp(-((u+.58)**2/.09+(v-.28)**2/.13))+.48*Math.exp(-((u+.47)**2/.10+(v+.56)**2/.05)));let clear=i.airport?clamp((Math.abs(local(i.airport,x,z)[0])-205)/350,0,1):1;let y=coast*clear*(m+15+9*Math.sin((x-i.x)/135)*Math.cos((z-i.z)/190));h=Math.max(h,y);}return h;}
-const cell=65;function terrainY(x,z){let x0=Math.floor(x/cell)*cell,z0=Math.floor(z/cell)*cell,tx=(x-x0)/cell,tz=(z-z0)/cell;let a=height(x0,z0),b=height(x0,z0+cell),c=height(x0+cell,z0+cell),d=height(x0+cell,z0);return tx<=tz?a+(b-a)*tz+(c-b)*tx:a+(d-a)*tx+(c-d)*tz;}
-flat(0,0,33000,33000,-3,rgb('438ba9'));
-const terrainCells=new Set();for(const i of islands){let x0=Math.floor((i.x-i.rx*1.17)/cell)*cell,x1=i.x+i.rx*1.17,z0=Math.floor((i.z-i.rz*1.17)/cell)*cell,z1=i.z+i.rz*1.17;for(let x=x0;x<x1;x+=cell)for(let z=z0;z<z1;z+=cell){let a=[x,height(x,z),z],b=[x,height(x,z+cell),z+cell],c=[x+cell,height(x+cell,z+cell),z+cell],d=[x+cell,height(x+cell,z),z];if(Math.max(a[1],b[1],c[1],d[1])<-4||terrainCells.has(x+','+z))continue;terrainCells.add(x+','+z);let e=islandEdge(i,x+cell/2,z+cell/2),h=(a[1]+b[1]+c[1]+d[1])/4;let col=e>.94?rgb('c9b68a'):h>300?rgb('c4d2d3'):h>190?rgb('74887b'):i.name==='Солнечный'?rgb('91a66a'):rgb('6c9963');quad(a,b,c,d,mul(col,.89+rnd()*.18));}}
+function height(x,z){let h=-8;for(const i of islands){let e=islandEdge(i,x,z);if(e>1)continue;let u=(x-i.x)/i.rx,v=(z-i.z)/i.rz,coast=clamp((1-e)*10,0,1);let m=i.mount*(Math.exp(-((u-.56)**2/.095+(v+.35)**2/.14))+.76*Math.exp(-((u+.58)**2/.09+(v-.28)**2/.13))+.48*Math.exp(-((u+.47)**2/.10+(v+.56)**2/.05)));let clear=i.airport?clamp((Math.abs(local(i.airport,x,z)[0])-205)/350,0,1):1;let ridges=(Math.sin(u*23+Math.cos(v*9))*Math.cos(v*19)+.42*Math.sin(u*49+v*22))*Math.min(23,m*.075);let y=coast*clear*Math.max(0,m+15+9*Math.sin((x-i.x)/135)*Math.cos((z-i.z)/190)+ridges*clear);h=Math.max(h,y);}return h;}
+const cell=50;function terrainY(x,z){let x0=Math.floor(x/cell)*cell,z0=Math.floor(z/cell)*cell,tx=(x-x0)/cell,tz=(z-z0)/cell;let a=height(x0,z0),b=height(x0,z0+cell),c=height(x0+cell,z0+cell),d=height(x0+cell,z0);return tx<=tz?a+(b-a)*tz+(c-b)*tx:a+(d-a)*tx+(c-d)*tz;}
+// Ocean has its own material. Coastal rings interpolate shallow turquoise into deep water.
+const deepWater=rgb('245a79'),shelfWater=rgb('3897a1'),coastWater=rgb('73c7b9');
+flat(0,0,33000,33000,-3,deepWater);
+function coloredTri(a,b,c,ca,cb,cc,na,nb,nc){for(const [p,n,col] of [[a,na,ca],[b,nb,cb],[c,nc,cc]])verts.push(...p,...n,...col);}
+for(const island of islands){const segments=144,levels=[.89,.99,1.065,1.17],colors=[coastWater,coastWater,shelfWater,deepWater];const point=(k,r)=>{let t=k*Math.PI*2/segments,e=landRadius(t)*r;return [island.x+Math.cos(t)*island.rx*e,-2.97,island.z+Math.sin(t)*island.rz*e];};for(let k=0;k<segments;k++)for(let j=0;j<levels.length-1;j++){let a=point(k,levels[j]),b=point(k+1,levels[j]),c=point(k+1,levels[j+1]),d=point(k,levels[j+1]),n=[0,1,0];coloredTri(a,b,c,colors[j],colors[j],colors[j+1],n,n,n);coloredTri(a,c,d,colors[j],colors[j+1],colors[j+1],n,n,n);}}
+const ocean=upload();
+const terrainCells=new Set(),terrainNodes=new Map();
+const sand=rgb('d8c29a'),grass=rgb('68945a'),dryGrass=rgb('9aa66b'),forestSoil=rgb('3d6947'),stone=rgb('777d7a'),snowStone=rgb('d9e3e1');
+const blendColor=(a,b,t)=>a.map((v,k)=>mix(v,b[k],clamp(t,0,1)));
+function terrainNode(x,z){const key=x+','+z;if(terrainNodes.has(key))return terrainNodes.get(key);let h=height(x,z),dx=(height(x+cell,z)-height(x-cell,z))/(2*cell),dz=(height(x,z+cell)-height(x,z-cell))/(2*cell),normal=unit([-dx,1,-dz]),island=islands.reduce((a,b)=>islandEdge(a,x,z)<islandEdge(b,x,z)?a:b),e=islandEdge(island,x,z),noise=.5+.5*Math.sin(x*.006+Math.cos(z*.004))*Math.cos(z*.0067+Math.sin(x*.0035)),slope=clamp(Math.hypot(dx,dz)*1.3,0,1);
+ let col=blendColor(island.name==='Солнечный'?dryGrass:grass,forestSoil,noise*.72);col=blendColor(col,stone,clamp((h-125)/190+slope*.78-.20,0,.92));if(island.name==='Северный')col=blendColor(col,snowStone,clamp((h-300)/150,0,1)*(1-slope*.4));col=blendColor(col,sand,clamp((e-.89)/.095,0,1));let result={p:[x,h,z],col,normal};terrainNodes.set(key,result);return result;}
+for(const i of islands){let x0=Math.floor((i.x-i.rx*1.19)/cell)*cell,x1=i.x+i.rx*1.19,z0=Math.floor((i.z-i.rz*1.19)/cell)*cell,z1=i.z+i.rz*1.19;for(let x=x0;x<x1;x+=cell)for(let z=z0;z<z1;z+=cell){let key=x+','+z;if(terrainCells.has(key))continue;terrainCells.add(key);let a=terrainNode(x,z),b=terrainNode(x,z+cell),c=terrainNode(x+cell,z+cell),d=terrainNode(x+cell,z);if(Math.max(a.p[1],b.p[1],c.p[1],d.p[1])<-4)continue;coloredTri(a.p,b.p,c.p,a.col,b.col,c.col,a.normal,b.normal,c.normal);coloredTri(a.p,c.p,d.p,a.col,c.col,d.col,a.normal,c.normal,d.normal);}}
+const terrain=upload();terrainCells.clear();terrainNodes.clear();
 // Airfield: RWY 18/36, parallel taxiway, links, apron and original terminals.
 const airportBuildings=[];
 const inRect=(x,z,cx,cz,w,d)=>Math.abs(x-cx)<=w/2&&Math.abs(z-cz)<=d/2;
@@ -68,11 +106,28 @@ for(let k=start;k<verts.length;k+=9){let [x,z]=global(air,verts[k],verts[k+2]);v
 }
 for(const air of airports)airportMesh(air);
 function landmark(x,z,w,d,h,col){let y=Math.max(-3,terrainY(x,z));box(x,y+h/2,z,w,h,d,col);airportBuildings.push({x,z,w,d,h:y+h});return y;}
-// Settlements with paved streets, roof silhouettes and distinct skylines.
+// Settlements: actual terrain-following street ribbons, detailed roofs and windows.
 const towns=[{x:-530,z:-750,n:5,high:false},{x:7200,z:-2980,n:6,high:true},{x:-3800,z:-7600,n:4,high:false},{x:9400,z:-2100,n:3,high:false}];
-for(const t of towns){for(let row=0;row<t.n;row++)for(let col=0;col<t.n;col++){let x=t.x+(col-(t.n-1)/2)*54,z=t.z+(row-(t.n-1)/2)*54;if(edge(x,z)>.88||surface(x,z)!=='grass')continue;let a=closestAirport(x,z);if(Math.abs(local(a,x,z)[0])<240)continue;let h=t.high?14+rnd()*40:5+rnd()*10,w=16+rnd()*10,d=17+rnd()*10,y=landmark(x,z,w,d,h,rgb(t.high?'a8bac2':'e0d4b8'));box(x,y+h+.6,z,w+1,1.2,d+1,rgb(t.high?'576d80':'a36f55'));if(t.high)for(let k=4;k<h-1;k+=5)box(x,y+k,z-d/2-.06,w*.75,1.4,.15,rgb('486578'));}}
-// Trees across all islands, excluding airport corridors and settlements.
-for(const i of islands)for(let j=0;j<230;j++){let x=i.x+(rnd()-.5)*i.rx*2,z=i.z+(rnd()-.5)*i.rz*2;if(islandEdge(i,x,z)>.9||i.airport&&Math.abs(local(i.airport,x,z)[0])<220||height(x,z)>300||towns.some(t=>Math.abs(t.x-x)<t.n*30&&Math.abs(t.z-z)<t.n*30))continue;let y=terrainY(x,z),h=7+rnd()*14,r=3+rnd()*4;box(x,y+h*.25,z,.7,h*.5,.7,rgb('6e6051'));let top=[x,y+h,z],col=mul(rgb('356e4d'),.8+rnd()*.4);for(let k=0;k<6;k++){let a=k*Math.PI/3,b=(k+1)*Math.PI/3;tri([x+Math.cos(b)*r,y+h*.35,z+Math.sin(b)*r],[x+Math.cos(a)*r,y+h*.35,z+Math.sin(a)*r],top,col);}}
+const townRoad=rgb('646d71'),roadShoulder=rgb('b5b4a1');
+function safeScenery(x,z){let a=closestAirport(x,z);return edge(x,z)<.94&&surface(x,z)==='grass'&&Math.abs(local(a,x,z)[0])>240;}
+function roadStrip(x,z,axis,length,width,col,offset=.20){let step=13;for(let k=-length/2;k<length/2;k+=step){let end=Math.min(k+step,length/2),p=(u,v)=>{let xx=x+(axis?u:v),zz=z+(axis?v:u);return [xx,terrainY(xx,zz)+offset,zz];},a=p(k,-width/2),b=p(end,-width/2),c=p(end,width/2),d=p(k,width/2);if(![a,b,c,d].every(v=>safeScenery(v[0],v[2])))continue;if(axis)quad(a,d,c,b,col);else quad(a,b,c,d,col);}}
+function pitchedRoof(x,y,z,w,d,rise,col){let a=[x-w/2,y,z-d/2],b=[x+w/2,y,z-d/2],c=[x+w/2,y,z+d/2],e=[x-w/2,y,z+d/2],p=[x,y+rise,z-d/2],q=[x,y+rise,z+d/2];quad(a,e,q,p,col);quad(p,q,c,b,mul(col,.89));tri(a,p,b,mul(col,.78));tri(e,c,q,mul(col,.78));}
+for(const t of towns){
+ for(let k=0;k<=t.n;k++){let off=(k-t.n/2)*54;roadStrip(t.x+off,t.z,0,t.n*54,11,roadShoulder,.19);roadStrip(t.x+off,t.z,0,t.n*54,8.2,townRoad,.27);roadStrip(t.x,t.z+off,1,t.n*54,11,roadShoulder,.20);roadStrip(t.x,t.z+off,1,t.n*54,8.2,townRoad,.28);}
+ for(let row=0;row<t.n;row++)for(let col=0;col<t.n;col++){let x=t.x+(col-(t.n-1)/2)*54,z=t.z+(row-(t.n-1)/2)*54;if(!safeScenery(x,z)||edge(x,z)>.88)continue;
+ let h=t.high?14+rnd()*40:5+rnd()*10,w=16+rnd()*10,d=17+rnd()*10,wall=t.high?blendColor(rgb('b8c5cb'),rgb('8495a5'),rnd()):blendColor(rgb('e5d6b7'),rgb('c5b7a3'),rnd()),y=landmark(x,z,w,d,h,wall);
+ if(t.high){box(x,y+h+.6,z,w+1,1.2,d+1,rgb('647888'));box(x+w*.16,y+h+1.6,z,w*.28,2,d*.3,rgb('687a83'));airportBuildings[airportBuildings.length-1].h=y+h+2.6;for(let k=4;k<h-1;k+=4.5)for(let q=-1;q<=1;q++){box(x+q*w*.25,y+k,z-d/2-.06,w*.16,1.4,.15,rgb('39596d'));box(x-w/2-.07,y+k,z+q*d*.25,.15,1.4,d*.16,rgb('456478'));}}
+ else{let rise=2.7+rnd()*2.2,roof=blendColor(rgb('a65f49'),rgb('63717a'),rnd()*.85);pitchedRoof(x,y+h,z,w+1,d+1,rise,roof);airportBuildings[airportBuildings.length-1].h=y+h+rise;box(x+w*.24,y+h+rise*.55,z+d*.14,1.1,2.4,1.1,rgb('8b8076'));for(let q of [-1,1]){box(x+q*w*.28,y+h*.63,z-d/2-.08,w*.18,h*.21,.18,rgb('5b7581'));box(x-w/2-.08,y+h*.63,z+q*d*.28,.18,h*.21,d*.18,rgb('5b7581'));}box(x,y+1.2,z-d/2-.09,2.1,2.4,.18,rgb('766653'));}
+ }
+}
+// More varied woodland. Mesh complexity remains bounded for mobile WebGL.
+function foliageCone(x,y,z,r,h,col,n=7){let top=[x,y+h,z];for(let k=0;k<n;k++){let a=k*Math.PI*2/n,b=(k+1)*Math.PI*2/n;tri([x+Math.cos(b)*r,y,z+Math.sin(b)*r],[x+Math.cos(a)*r,y,z+Math.sin(a)*r],top,col);}}
+function foliageRound(x,y,z,r,h,col){let top=[x,y+h,z],bottom=[x,y-h*.45,z];for(let k=0;k<8;k++){let a=k*Math.PI/4,b=(k+1)*Math.PI/4,p=[x+Math.cos(a)*r,y,z+Math.sin(a)*r],q=[x+Math.cos(b)*r,y,z+Math.sin(b)*r];tri(q,p,top,col);tri(p,q,bottom,mul(col,.78));}}
+let treeCount=0;
+for(const i of islands)for(let j=0;j<620;j++){let x=i.x+(rnd()-.5)*i.rx*2,z=i.z+(rnd()-.5)*i.rz*2,e=islandEdge(i,x,z),h0=terrainY(x,z);if(e>.9||i.airport&&Math.abs(local(i.airport,x,z)[0])<245||h0>310||towns.some(t=>Math.abs(t.x-x)<t.n*30+15&&Math.abs(t.z-z)<t.n*30+15))continue;
+ let cluster=.5+.5*Math.sin((x-i.x)/180)*Math.cos((z-i.z)/220);if(rnd()>.48+cluster*.48)continue;
+ let h=8+rnd()*13,r=2.7+rnd()*3.2,col=mul(rgb(i.name==='Солнечный'?'567c43':'35654b'),.76+rnd()*.40);box(x,h0+h*.22,z,.65,h*.44,.65,rgb('6e6051'));if(i.name==='Северный'||rnd()<.63){foliageCone(x,h0+h*.28,z,r,h*.61,col);foliageCone(x,h0+h*.51,z,r*.72,h*.49,mul(col,1.07));}else{foliageRound(x,h0+h*.67,z,r,h*.34,col);foliageRound(x+r*.36,h0+h*.58,z-r*.18,r*.68,h*.25,mul(col,1.12));}treeCount++;
+}
 // Bridge to Lighthouse island; collision geometry follows the deck and piers.
 const bridge={x:8500,z:-2300,w:1100,d:15,h:13};box(bridge.x,12,bridge.z,bridge.w,2,bridge.d,rgb('65737c'));airportBuildings.push(bridge);
 for(let x=8050;x<=9000;x+=135){box(x,4,bridge.z,6,16,9,rgb('b1b8b6'));airportBuildings.push({x,z:bridge.z,w:6,d:9,h:12});}for(let z of [-2308,-2292])box(8500,13.8,z,1100,1.4,.5,rgb('d8d9cb'));for(let x=8000;x<=9000;x+=45)flat(x,-2300,20,.45,13.05,rgb('e6d9a1'));
@@ -352,7 +407,7 @@ function resize(){let d=Math.min(devicePixelRatio||1,{low:.85,medium:1.2,high:1.
 function render(dt){resize();let a=axes(),p=[state.x,state.y,state.z],cfg=aircraft(),eye,target,up;
 if(camMode===0){let flatF=[Math.sin(state.heading),0,-Math.cos(state.heading)];let desired=add(add(p,mul(flatF,-25*cfg.scale)),[0,9*cfg.scale,0]);camEye=camEye?camEye.map((v,i)=>mix(v,desired[i],1-Math.exp(-dt*7))):desired;camEye[1]=Math.max(camEye[1],Math.max(-3,terrainY(camEye[0],camEye[2]))+2.6);eye=camEye;target=add(p,mul(flatF,12));up=[0,1,0];}
 else{eye=add(add(p,mul(a.up,1.32*cfg.scale)),mul(a.f,1.05*cfg.scale));target=add(eye,mul(a.f,120));up=a.up;}
-let light=daylight();gl.clearColor(...light.horizon,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniformMatrix4fv(loc.uVP,false,matrix(perspective(63*rad,canvas.width/canvas.height,.25,26000),view(eye,target,up)));gl.uniform3fv(loc.uEye,eye);gl.uniform3fv(loc.uFog,light.horizon);gl.uniform3fv(loc.uSun,light.sun);gl.uniform3fv(loc.uLight,light.light);gl.uniform1f(loc.uFogDist,weather.vis);gl.uniform1f(loc.uDay,light.day);gl.uniform1f(loc.uEmit,0);draw(world);if(prefs.traffic)drawTraffic();if(weather.cloud>.1)draw(clouds,translation(Math.sin(flightClock/200)*180,0,Math.cos(flightClock/200)*180));if(weather.cloud>.55)draw(clouds,translation(1300,260,-850));if(light.night||weather.vis<6000){gl.uniform1f(loc.uEmit,1);draw(nightLights);gl.uniform1f(loc.uEmit,0);}drawWeatherFX(dt);let m=matrix(model(a,p),scaling(cfg.scale));if(camMode===0){drawAircraftDetails(fleetModels[state.aircraft],m,state);}else{draw(panel,m);}}
+let light=daylight();gl.clearColor(...light.horizon,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniformMatrix4fv(loc.uVP,false,matrix(perspective(63*rad,canvas.width/canvas.height,.25,26000),view(eye,target,up)));gl.uniform3fv(loc.uEye,eye.map(v=>v*.001));gl.uniform3fv(loc.uFog,light.horizon);gl.uniform3fv(loc.uSun,light.sun);gl.uniform3fv(loc.uLight,light.light);gl.uniform1f(loc.uFogDist,weather.vis*.001);gl.uniform1f(loc.uDay,light.day);gl.uniform1f(loc.uEmit,0);gl.uniform1f(loc.uTime,flightClock%3600);gl.uniform1f(loc.uDetail,prefs.quality==='low'?0:1);gl.uniform1f(loc.uSurface,2);draw(ocean);gl.uniform1f(loc.uSurface,1);draw(terrain);gl.uniform1f(loc.uSurface,0);draw(world);if(prefs.traffic)drawTraffic();if(weather.cloud>.1)draw(clouds,translation(Math.sin(flightClock/200)*180,0,Math.cos(flightClock/200)*180));if(weather.cloud>.55)draw(clouds,translation(1300,260,-850));if(light.night||weather.vis<6000){gl.uniform1f(loc.uEmit,1);draw(nightLights);gl.uniform1f(loc.uEmit,0);}drawWeatherFX(dt);let m=matrix(model(a,p),scaling(cfg.scale));if(camMode===0){drawAircraftDetails(fleetModels[state.aircraft],m,state);}else{draw(panel,m);}}
 function updateAvionics(){let s=state,hdg=(s.heading/rad+360)%360,alt=Math.max(0,s.y-1.63*aircraft().scale),stall=!s.ground&&flightAero(s,aircraft()).stalled;
 $('attWorld').setAttribute('transform',`translate(80 52) rotate(${-s.roll/rad}) translate(0 ${s.pitch/rad*1.65})`);
 $('pfdSpeed').textContent=Math.round(s.speed*3.6);$('pfdAlt').textContent=Math.round(alt);$('pfdVsi').textContent=(s.climb>0?'+':'')+s.climb.toFixed(1);$('pfdHdg').textContent=String(Math.round(hdg)%360).padStart(3,'0')+'°';$('pfdPitch').textContent=Math.round(s.pitch/rad)+'°';$('pfdRoll').textContent=Math.round(s.roll/rad)+'°';
