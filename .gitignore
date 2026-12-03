@@ -1,0 +1,6 @@
+android/.gradle/
+android/app/build/
+android/app/src/main/assets/
+android/app/src/main/res/drawable-nodpi/ic_launcher.png
+icon-192.png
+icon-512.png
