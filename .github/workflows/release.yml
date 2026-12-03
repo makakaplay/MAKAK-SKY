@@ -34,17 +34,18 @@ jobs:
           node tests/atmosphere.cjs
           node tests/audio.cjs
           node tests/airport.cjs
+          node tests/camera.cjs
           python -m pip install cairosvg
           python scripts/prepare.py
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' 'build-tools;34.0.0'
           gradle -p android :app:assembleDebug --no-daemon
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/MAKAK_SKY_v1.7.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/MAKAK_SKY_v1.7.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/MAKAK_SKY_v1.8.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/MAKAK_SKY_v1.8.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: MAKAK-SKY-1.7-APK
-          path: dist/MAKAK_SKY_v1.7.apk
+          name: MAKAK-SKY-1.8-APK
+          path: dist/MAKAK_SKY_v1.8.apk
           if-no-files-found: error
   pages:
     needs: android
@@ -52,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -67,6 +68,7 @@ jobs:
           node tests/atmosphere.cjs
           node tests/audio.cjs
           node tests/airport.cjs
+          node tests/camera.cjs
           python -m pip install cairosvg
           python scripts/prepare.py
           mkdir public
@@ -74,7 +76,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.android.result == 'success'
         with:
-          name: MAKAK-SKY-1.7-APK
+          name: MAKAK-SKY-1.8-APK
           path: public/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
@@ -82,3 +84,10 @@ jobs:
           path: public
       - uses: actions/deploy-pages@v4
         id: deploy
+        continue-on-error: true
+      - name: Retry Pages deployment if artifact metadata is not ready
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 15
+      - uses: actions/deploy-pages@v4
+        if: steps.deploy.outcome == 'failure'
+        id: deploy_retry
