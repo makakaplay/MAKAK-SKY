@@ -431,11 +431,87 @@ function drawWeatherFX(dt){if(!fx||typeof fx.clearRect!=='function')return;let w
 }
 function smoothstep01(t){t=clamp(t,0,1);return t*t*(3-2*t);}
 function updateWeatherHUD(){let minutes=Math.floor(simHour*60)%1440,hh=String(Math.floor(minutes/60)).padStart(2,'0'),mm=String(minutes%60).padStart(2,'0');$('weatherRead').textContent=weatherProfiles[weatherKey].name+' · '+hh+':'+mm;$('windRead').textContent=weather.wind<.4?'Штиль':`${String(Math.round(weather.dir)%360).padStart(3,'0')}° / ${weather.wind.toFixed(1)} м/с`; $('visRead').textContent='Вид. '+(weather.vis/1000).toFixed(1)+' км';}
-const defaultPrefs={quality:'medium',sensitivity:1,effects:true,traffic:true};
-function loadPrefs(){try{let p=JSON.parse(localStorage.getItem('skyPrefs')||'{}');return {quality:['low','medium','high'].includes(p.quality)?p.quality:defaultPrefs.quality,sensitivity:[.7,1,1.3].includes(p.sensitivity)?p.sensitivity:1,effects:p.effects!==false,traffic:p.traffic!==false};}catch(e){return {...defaultPrefs};}}
+// Audio 1.6 — procedural, local Web Audio. No network resources or microphone.
+const soundProfiles={
+ trainer:{rpmScale:2600,blades:2,base:36,harmonic:1.55,propMix:.76,jetMix:0,engineNoise:.16,filter:680},
+ twin:{rpmScale:2700,blades:3,base:39,harmonic:2.01,propMix:.68,jetMix:0,engineNoise:.22,filter:920},
+ turbo:{rpmScale:1700,blades:5,base:48,harmonic:2.68,propMix:.61,jetMix:.19,engineNoise:.30,filter:1450},
+ jet:{rpmScale:11500,blades:0,base:67,harmonic:3.72,propMix:.07,jetMix:.82,engineNoise:.72,filter:2350}
+};
+const audioDefaults={sound:true,volume:.65,engineVolume:.80,ambienceVolume:.65,alertVolume:.65};
+function audioPreferences(p){const v=k=>typeof p[k]==='number'&&Number.isFinite(p[k])?clamp(p[k],0,1):audioDefaults[k];return {sound:p.sound!==false,volume:v('volume'),engineVolume:v('engineVolume'),ambienceVolume:v('ambienceVolume'),alertVolume:v('alertVolume')};}
+function soundMix(s,key,w,cfg,inside,braking){
+ const q=soundProfiles[key]||soundProfiles.trainer,ratio=clamp(s.rpm/q.rpmScale,0,1.15),power=clamp(s.enginePower??s.throttle??0,0,1),speed=clamp(s.speed/Math.max(1,cfg.max),0,1.25);
+ const spinning=clamp(ratio*2,0,1),drive=spinning*(.28+power*.72),screen=inside?.60:1,wind=(s.ground?.08:.18)+speed*.82;
+ const rpmHz=q.blades?Math.max(22,s.rpm*q.blades/60):Math.max(30,q.base+ratio*86);
+ return {fund:rpmHz,upper:Math.max(34,rpmHz*q.harmonic),turbine:120+ratio*650,prop:drive*q.propMix*.105*screen,jet:drive*q.jetMix*.072*screen,engineNoise:drive*q.engineNoise*.16*screen,engineFilter:Math.max(100,q.filter*(.36+ratio*.70)*(inside?.62:1)),wind:wind*speed*.105*(inside?.55:1),windFilter:340+speed*1900,roll:s.ground?speed*.23*(braking?1.35:1)*(s.lastSurface==='grass'?1.5:1):0,rollFilter:s.lastSurface==='grass'?290:125,rain:clamp(w.rain,0,1)*.075*(inside?.70:1),snow:clamp(w.snow,0,1)*.017,mechanism:(Math.abs(s.gear-Number(s.gearTarget))>.025?.040:0)+(Math.abs(s.flaps-[0,15,30][s.flapTarget])>.45?.023:0)};
+}
+function soundEvents(prev,s,cfg,w,apMode,flightTime,stalled,traffic,braking,flashLevel){
+ const out=[],now={ground:s.ground,engine:s.engine,gear:s.gearTarget,flaps:s.flapTarget,park:s.parking,ap:apMode,brake:braking,flash:flashLevel,landing:s.landing,stall:stalled,traffic:!!traffic};
+ if(prev){if(prev.engine!==now.engine)out.push(now.engine?'engineStart':'engineStop');if(prev.gear!==now.gear)out.push('mechanical');if(prev.flaps!==now.flaps)out.push('mechanical');if(prev.park!==now.park)out.push('click');if(prev.ap!==now.ap)out.push(now.ap==='off'?'apOff':'apOn');if(!prev.ground&&now.ground&&s.landing)out.push('touchdown');if(!prev.brake&&now.brake&&s.ground&&s.speed>4)out.push('brake');if(flashLevel>.45&&prev.flash<=.45)out.push('thunder');}
+ return {now,out,alerts:{stall:!s.ground&&stalled,gear:!s.ground&&s.y>0&&s.climb<-.5&&s.gear<.95&&s.speed<cfg.approach*1.35,traffic:!!traffic,engine:!s.ground&&!s.engine,fuel:s.fuel<cfg.capacity/9}};
+}
+let soundGraph=null,soundAttempt=false,soundPending=false,soundLast=null,soundTick=0,soundAlertTimes={},soundResetState=null,soundPause=true;
+function audioSet(param,val,ctx,t=.075){if(!param)return;try{param.setTargetAtTime(val,ctx.currentTime,t);}catch(e){try{param.value=val;}catch(_){} }}
+function initSound(){
+ if(soundGraph)return soundGraph;if(soundAttempt)return null;soundAttempt=true;
+ const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;
+ try{
+ const ctx=new AC(),master=ctx.createGain(),engine=ctx.createGain(),environment=ctx.createGain(),alerts=ctx.createGain(),compressor=ctx.createDynamicsCompressor();
+ master.gain.value=0;engine.gain.value=0;environment.gain.value=0;alerts.gain.value=0;
+ compressor.threshold.value=-17;compressor.knee.value=18;compressor.ratio.value=5;compressor.attack.value=.012;compressor.release.value=.24;engine.connect(master);environment.connect(master);alerts.connect(master);master.connect(compressor);compressor.connect(ctx.destination);
+ let seed=18341,buf=ctx.createBuffer(1,Math.floor(ctx.sampleRate*2),ctx.sampleRate),data=buf.getChannelData(0);for(let i=0;i<data.length;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;data[i]=seed/2147483648-1;}
+ const tone=(type,bus)=>{let o=ctx.createOscillator(),gain=ctx.createGain();o.type=type;o.frequency.value=45;gain.gain.value=0;o.connect(gain);gain.connect(bus);o.start();return {o,gain};};
+ const noise=(type,bus,freq)=>{let src=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain();src.buffer=buf;src.loop=true;filter.type=type;filter.frequency.value=freq;filter.Q.value=.55;gain.gain.value=0;src.connect(filter);filter.connect(gain);gain.connect(bus);src.start();return {src,filter,gain};};
+ soundGraph={ctx,master,engine,environment,alerts,buf,prop:tone('triangle',engine),harm:tone('sine',engine),turbine:tone('sine',engine),motor:noise('lowpass',engine,650),wind:noise('bandpass',environment,1000),roll:noise('lowpass',environment,160),rain:noise('highpass',environment,1900),snow:noise('lowpass',environment,750),mechanism:noise('bandpass',environment,530)};
+ return soundGraph;
+ }catch(e){soundGraph=null;return null;}
+}
+function unlockSound(){if(!prefs.sound)return;const a=initSound();if(!a||soundPending)return;if(a.ctx.state==='suspended'||a.ctx.state==='interrupted'){soundPending=true;Promise.resolve(a.ctx.resume()).catch(()=>{}).finally(()=>{soundPending=false;});}}
+function audioEvent(kind){const a=soundGraph;if(!a||a.ctx.state!=='running'||!prefs.sound)return;const ctx=a.ctx,now=ctx.currentTime;
+ const beep=(f,end,dur,vol,bus=a.alerts,delay=0,type='sine')=>{let o=ctx.createOscillator(),gain=ctx.createGain(),t=now+delay;o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(Math.max(20,end),t+dur);gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+.016);gain.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(gain);gain.connect(bus);o.start(t);o.stop(t+dur+.02);o.onended=()=>{o.disconnect();gain.disconnect();};};
+ const burst=(freq,end,dur,vol,bus=a.environment,delay=0)=>{let src=ctx.createBufferSource(),f=ctx.createBiquadFilter(),gain=ctx.createGain(),t=now+delay;src.buffer=a.buf;src.loop=true;f.type='lowpass';f.frequency.setValueAtTime(freq,t);f.frequency.exponentialRampToValueAtTime(Math.max(30,end),t+dur);gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(vol,t+.025);gain.gain.exponentialRampToValueAtTime(.0001,t+dur);src.connect(f);f.connect(gain);gain.connect(bus);src.start(t);src.stop(t+dur+.03);src.onended=()=>{src.disconnect();f.disconnect();gain.disconnect();};};
+ switch(kind){case 'engineStart':beep(48,140,.7,.047,a.engine,0,'triangle');burst(420,820,.58,.055,a.engine);break;
+ case 'engineStop':beep(116,34,.5,.035,a.engine);break;
+ case 'mechanical':burst(850,260,.32,.085);beep(235,110,.18,.025,a.environment,0,'triangle');break;
+ case 'click':burst(1000,250,.10,.060);break;
+ case 'touchdown':burst(950,180,.46,.17);beep(110,45,.22,.07,a.environment);break;
+ case 'brake':burst(750,140,.32,.09);break;
+ case 'thunder':burst(240,45,1.65,.21,a.environment,.35);break;
+ case 'apOn':beep(560,740,.15,.043);break;
+ case 'apOff':beep(740,420,.16,.05);beep(740,420,.16,.045,a.alerts,.22);break;
+ case 'stall':beep(680,680,.27,.11,a.alerts,0,'triangle');break;
+ case 'gear':beep(510,510,.18,.055);beep(510,510,.18,.055,a.alerts,.26);break;
+ case 'traffic':beep(900,760,.17,.07);beep(900,760,.17,.07,a.alerts,.22);break;
+ case 'fuel':beep(440,340,.23,.055);break;
+ case 'engine':beep(360,270,.35,.08);break;
+ case 'crash':burst(320,48,.85,.25,a.environment);break;
+ }
+}
+function tickSound(dt){
+ const a=soundGraph;if(!a)return;const ctx=a.ctx;if(ctx.state!=='running')return;
+ const active=prefs.sound&&!paused&&!navOpen&&!document.hidden&&started&&!crashed;
+ audioSet(a.master.gain,active?prefs.volume:0,ctx,.06);
+ audioSet(a.engine.gain,prefs.engineVolume,ctx);audioSet(a.environment.gain,prefs.ambienceVolume,ctx);audioSet(a.alerts.gain,prefs.alertVolume,ctx);
+ if(!active){soundLast=null;soundPause=true;return;}if(soundResetState!==state){soundResetState=state;soundLast=null;soundAlertTimes={};soundTick=0;}
+ soundTick+=dt;if(soundTick<.05&&!soundPause)return;soundTick=0;soundPause=false;
+ const s=state,cfg=aircraft(),v=soundMix(s,s.aircraft,weather,cfg,!!camMode,brakeActive()),set=(node,val)=>audioSet(node,val,ctx);
+ set(a.prop.o.frequency,v.fund);set(a.harm.o.frequency,v.upper);set(a.turbine.o.frequency,v.turbine);
+ set(a.prop.gain.gain,v.prop);set(a.harm.gain.gain,v.prop*.42);set(a.turbine.gain.gain,v.jet);
+ for(const [name,vol,freq] of [['motor',v.engineNoise,v.engineFilter],['wind',v.wind,v.windFilter],['roll',v.roll,v.rollFilter],['rain',v.rain,2100],['snow',v.snow,780],['mechanism',v.mechanism,530]]){set(a[name].gain.gain,vol);set(a[name].filter.frequency,freq);}
+ const warnGear=!s.ground&&s.y-floorAt(s.x,s.z)<80,events=soundEvents(soundLast,s,cfg,weather,ap.mode,flightClock,flightAero(s,cfg).stalled,trafficAlert,brakeActive(),flash);
+ soundLast=events.now;for(const event of events.out)audioEvent(event);
+ const cooldown={stall:1.05,gear:3.2,traffic:4.2,engine:5.5,fuel:12};events.alerts.gear=events.alerts.gear&&warnGear;
+ // At most one warning per tick, with safety priority and independent cooldowns.
+ for(const k of ['stall','traffic','gear','engine','fuel'])if(events.alerts[k]&&ctx.currentTime-(soundAlertTimes[k]??-100)>=cooldown[k]){soundAlertTimes[k]=ctx.currentTime;audioEvent(k);break;}
+}
+function syncSoundSettings(){for(const k of ['volume','engineVolume','ambienceVolume','alertVolume']){$('audio-'+k).value=Math.round(prefs[k]*100);$('audio-'+k+'-value').textContent=Math.round(prefs[k]*100)+'%';}$('audio-enabled').checked=prefs.sound;}
+
+const defaultPrefs={quality:'medium',sensitivity:1,effects:true,traffic:true,...audioDefaults};
+function loadPrefs(){try{let p=JSON.parse(localStorage.getItem('skyPrefs')||'{}');return {quality:['low','medium','high'].includes(p.quality)?p.quality:defaultPrefs.quality,sensitivity:[.7,1,1.3].includes(p.sensitivity)?p.sensitivity:1,effects:p.effects!==false,traffic:p.traffic!==false,...audioPreferences(p)};}catch(e){return {...defaultPrefs};}}
 let prefs=loadPrefs(),settingsOpen=false,schoolOpen=false,homeVisible=true;
 function savePrefs(){try{localStorage.setItem('skyPrefs',JSON.stringify(prefs));}catch(e){}}
-function showSettings(){settingsOpen=true;keys.clear();releaseStick();$('qualitySelect').value=prefs.quality;$('sensitivitySelect').value=String(prefs.sensitivity);$('effectsToggle').checked=prefs.effects;$('trafficToggle').checked=prefs.traffic;$('settingsPanel').classList.remove('hidden');}
+function showSettings(){settingsOpen=true;keys.clear();releaseStick();$('qualitySelect').value=prefs.quality;$('sensitivitySelect').value=String(prefs.sensitivity);$('effectsToggle').checked=prefs.effects;$('trafficToggle').checked=prefs.traffic;syncSoundSettings();$('settingsPanel').classList.remove('hidden');}
 function closeSettings(){settingsOpen=false;savePrefs();$('settingsPanel').classList.add('hidden');}
 const lessons={takeoff:{name:'Взлёт',mode:'runway',desc:'Установи тягу 100%. При 101 км/ч плавно подними нос. Набери 150 м над поверхностью и удержи высоту 5 секунд.'},turn:{name:'Разворот',mode:'air',desc:'Накрени самолёт, измени курс минимум на 60°, затем выровняй крен до 8°. Оставайся выше 200 м и сохраняй скорость.'},landing:{name:'Посадка',mode:'approach',desc:'Удерживай направление ВПП, снижайся плавно, коснись полосы с оценкой от 55/100. Убери тягу и затормози до остановки.'}};
 function loadLessons(){try{let v=JSON.parse(localStorage.getItem('skyLessons')||'{}');return Object.fromEntries(Object.keys(lessons).filter(k=>v?.[k]===true).map(k=>[k,true]));}catch(e){return {};}}
@@ -607,7 +683,7 @@ function cycleTarget(){if(mission||challenge)return;targetAirport=airports[(airp
 
 function dialog(title,text,button,showRestart){menuView(false);paused=true;keys.clear();releaseStick();rudder=0;brakeHeld=false;$('dialogTitle').textContent=title;$('dialogText').textContent=text;$('start').textContent=button;$('restartDialog').classList.toggle('hidden',!showRestart);$('keys').classList.toggle('hidden',crashed);$('spawnOptions').classList.toggle('hidden',showRestart&&!crashed);$('airportChoice').classList.toggle('hidden',showRestart&&!crashed);$('aircraftChoice').classList.remove('hidden');$('overlay').classList.remove('hidden');}
 function fail(text){if(crashed)return;lesson=null;lessonMessage="";finishChallenge(false,text);settleMission(false,text);closeNav();ap.mode='off';crashed=true;dialog('Полёт завершён',text,'Повторить полёт',false);}
-function resume(){menuView(false);closeCareer();closeChallenge();closeSchool();closeSettings();if(crashed)reset();started=true;paused=false;$('overlay').classList.add('hidden');last=performance.now();}
+function resume(){unlockSound();menuView(false);closeCareer();closeChallenge();closeSchool();closeSettings();if(crashed)reset();started=true;paused=false;$('overlay').classList.add('hidden');last=performance.now();}
 function pause(){if(!started||crashed||challengeResult)return;if(paused)resume();else dialog('Пауза','Самолёт остаётся в текущем положении.','Продолжить',true);}
 function switchCam(){camMode=1-camMode;camEye=null;$('camera').textContent=camMode?'Кабина':'Вид';$('reticle').classList.toggle('hidden',!camMode);$('flightDeck').classList.toggle('hidden',!camMode||!cockpitHud);$('cockpitHotspots').classList.toggle('hidden',!camMode||paused);$('hud').classList.toggle('cockpitMode',!!camMode);}
 function releaseStick(){stickX=stickY=0;$('knob').style.transform='translate(0px,0px)';}
@@ -619,5 +695,6 @@ const controlKeys=new Set(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW'
 $('aircraftSelect').addEventListener('change',e=>selectAircraft(e.target.value));$('weatherSelect').addEventListener('change',e=>{chooseWeather(e.target.value,!started);updateHUD();});$('weatherAuto').addEventListener('change',e=>{autoWeather=e.target.checked;weatherElapsed=0;});$('timeSelect').addEventListener('change',e=>{if(e.target.value!=='cycle'){clockRuns=false;simHour=Number(e.target.value);}else clockRuns=true;updateHUD();});
 $('navOpen').onclick=openNav;$('navClose').onclick=closeNav;$('routeApply').onclick=applyRoute;$('apHold').onclick=()=>applyAP('hold');$('apRoute').onclick=()=>applyAP('route');$('apOff').onclick=()=>applyAP('off');$('atcDeparture').onclick=()=>atcRequest('departure');$('atcArrival').onclick=()=>atcRequest('arrival');$('atcTraffic').onclick=()=>atcRequest('traffic');$('careerOpen').onclick=openCareer;$('careerClose').onclick=closeCareer;$('contractSelect').addEventListener('change',renderCareer);$('shopSelect').addEventListener('change',renderCareer);$('contractStart').onclick=()=>startContract($('contractSelect').value);$('buyPlane').onclick=()=>{buyPlane($('shopSelect').value);renderCareer();};$('cancelMission').onclick=()=>{settleMission(false,'отменён пилотом');renderCareer();updateHUD();};$('challengeOpen').onclick=openChallenge;$('challengeClose').onclick=closeChallenge;$('challengeSelect').addEventListener('change',renderChallenge);$('challengeStart').onclick=()=>startChallenge($('challengeSelect').value);$('challengeCancel').onclick=()=>{finishChallenge(false,'отменено пилотом');reset('runway',spawnAirport);renderChallenge();};$('freeOpen').onclick=openFree;$('homeCareer').onclick=openCareer;$('homeChallenge').onclick=openChallenge;$('schoolOpen').onclick=openSchool;$('schoolClose').onclick=closeSchool;$('lessonSelect').addEventListener('change',renderSchool);$('lessonStart').onclick=()=>startLesson($('lessonSelect').value);$('settingsOpen').onclick=showSettings;$('pauseSettings').onclick=showSettings;$('settingsClose').onclick=closeSettings;$('homeBack').onclick=showHome;
 $('qualitySelect').addEventListener('change',e=>{if(['low','medium','high'].includes(e.target.value))prefs.quality=e.target.value;savePrefs();});$('sensitivitySelect').addEventListener('change',e=>{if([.7,1,1.3].includes(+e.target.value))prefs.sensitivity=+e.target.value;savePrefs();});$('effectsToggle').addEventListener('change',e=>{prefs.effects=e.target.checked;savePrefs();});$('trafficToggle').addEventListener('change',e=>{prefs.traffic=e.target.checked;savePrefs();});
-initMap();reset();showHome();let hudTime=0,drawTime=0;function frame(t){let dt=clamp((t-last)/1000||.016,0,.1);last=t;if(!paused&&!navOpen){let n=Math.ceil(dt/.015);for(let i=0;i<n&&!crashed&&!paused;i++)step(dt/n);}drawTime+=dt;if(!paused||drawTime>=.1){render(drawTime);drawTime=0;}hudTime+=dt;if(hudTime>.09){updateHUD();hudTime=0;}requestAnimationFrame(frame);}requestAnimationFrame(frame);
+$('audio-enabled').addEventListener('change',e=>{prefs.sound=e.target.checked;if(prefs.sound)unlockSound();savePrefs();syncSoundSettings();});for(const k of ['volume','engineVolume','ambienceVolume','alertVolume'])$('audio-'+k).addEventListener('input',e=>{prefs[k]=clamp(Number(e.target.value)/100,0,1);if(prefs.sound)unlockSound();syncSoundSettings();savePrefs();});document.addEventListener('pointerdown',unlockSound,{passive:true});document.addEventListener('keydown',unlockSound);document.addEventListener('visibilitychange',()=>{if(document.hidden&&soundGraph){audioSet(soundGraph.master.gain,0,soundGraph.ctx,.025);soundLast=null;}});
+initMap();reset();showHome();let hudTime=0,drawTime=0;function frame(t){let dt=clamp((t-last)/1000||.016,0,.1);last=t;if(!paused&&!navOpen){let n=Math.ceil(dt/.015);for(let i=0;i<n&&!crashed&&!paused;i++)step(dt/n);}tickSound(dt);drawTime+=dt;if(!paused||drawTime>=.1){render(drawTime);drawTime=0;}hudTime+=dt;if(hudTime>.09){updateHUD();hudTime=0;}requestAnimationFrame(frame);}requestAnimationFrame(frame);
 })();

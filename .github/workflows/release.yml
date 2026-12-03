@@ -32,17 +32,18 @@ jobs:
           node tests/world.cjs
           node tests/cockpit.cjs
           node tests/atmosphere.cjs
+          node tests/audio.cjs
           python -m pip install cairosvg
           python scripts/prepare.py
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' 'build-tools;34.0.0'
           gradle -p android :app:assembleDebug --no-daemon
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/MAKAK_SKY_v1.5.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/MAKAK_SKY_v1.5.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/MAKAK_SKY_v1.6.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/MAKAK_SKY_v1.6.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: MAKAK-SKY-1.5-APK
-          path: dist/MAKAK_SKY_v1.5.apk
+          name: MAKAK-SKY-1.6-APK
+          path: dist/MAKAK_SKY_v1.6.apk
           if-no-files-found: error
   pages:
     needs: android
@@ -63,6 +64,7 @@ jobs:
           node tests/world.cjs
           node tests/cockpit.cjs
           node tests/atmosphere.cjs
+          node tests/audio.cjs
           python -m pip install cairosvg
           python scripts/prepare.py
           mkdir public
@@ -70,7 +72,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.android.result == 'success'
         with:
-          name: MAKAK-SKY-1.5-APK
+          name: MAKAK-SKY-1.6-APK
           path: public/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
